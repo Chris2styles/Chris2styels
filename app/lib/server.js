@@ -24,7 +24,7 @@ export function packageForPrice(priceId) {
 export const ELITE_MONTHLY_CREDIT = 30
 
 // Maintenance services: any one of these uses the member's maintenance allowance.
-export const MAINTENANCE = ['Maintenance: Treatment', 'Maintenance: Wash and Style', 'Maintenance: Weave Wash and Refresh', 'Maintenance: Braids Wash and Refresh']
+export const MAINTENANCE = ['Maintenance: Treatment', 'Maintenance: Wash and Style', 'Maintenance: Weave Wash and Refresh', 'Maintenance: Braids Wash and Refresh', 'Maintenance: Semi Permanent Touch-Up and Treatment']
 export function isMaintenance(s) { return MAINTENANCE.includes(s) || s === 'Monthly Maintenance' || s === 'Quarterly Maintenance' }
 
 // Services each package may book. Keep in sync with SVCMAP in HHCApp.jsx.

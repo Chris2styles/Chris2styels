@@ -32,7 +32,7 @@ async function adminLoadBookings(){
     const legacyTime=notes.includes(' at ')?notes.split(' at ')[1].split('.')[0]:'';
     return {id:b.id,client_id:b.client_id,client:cl?.full_name||'Unknown',clientEmail:cl?.email||'',service:b.service||'Appointment',
       addons:b.addons||[],date:b.booking_date?fmtSlotDate(b.booking_date):legacyDate,time:b.booking_time?String(b.booking_time).slice(0,5):legacyTime,
-      status:b.status||'pending',pkg:mem?.package||'essential',membershipId:mem?.id||null,credit:Number(mem?.style_credit||0),creditApplied:Number(b.credit_applied||0),complimentaryAddon:b.complimentary_addon||''};
+      status:b.status||'pending',rawDate:b.booking_date||'',slotId:b.slot_id||null,completedAt:b.completed_at||null,checkoutNote:b.checkout_note||'',pkg:mem?.package||'essential',membershipId:mem?.id||null,credit:Number(mem?.style_credit||0),creditApplied:Number(b.credit_applied||0),complimentaryAddon:b.complimentary_addon||''};
   });
 }
 async function adminApproveBooking(b,credit,useComp=false,compAddon=null){
@@ -47,6 +47,102 @@ async function adminDeclineBooking(b){
   try{await authFetch('/api/notify',{method:'POST',body:JSON.stringify({type:'booking_declined',data:{clientEmail:b.clientEmail,clientName:b.client}})});}catch(e){console.log('Notify error:',e);}
   return true;
 }
+// Admin: change a booking's service or time, and check a client out after their visit.
+function BookingManage({b,onChanged}){
+  const [mode,setMode]=React.useState(null); // 'edit' | 'checkout'
+  const [svc,setSvc]=React.useState(b.service);
+  const [slots,setSlots]=React.useState(null);
+  const [day,setDay]=React.useState(b.rawDate||'');
+  const [slot,setSlot]=React.useState(null);
+  const [note,setNote]=React.useState('');
+  const [busy,setBusy]=React.useState(false);
+  const [err,setErr]=React.useState('');
+  const today=new Date().toISOString().slice(0,10);
+  const services=[...new Set([b.service,...(SVCMAP[b.pkg]||SVCMAP.essential||[])])];
+  async function openEdit(){
+    setMode('edit');setErr('');setSvc(b.service);setSlot(null);setDay(b.rawDate||today);
+    const to=new Date(Date.now()+90*86400000).toISOString().slice(0,10);
+    const {data,error}=await supabase.from('slots').select('id,slot_date,slot_time,booked,is_blocked').gte('slot_date',today).lte('slot_date',to).order('slot_date').order('slot_time');
+    if(error){setErr('Could not load times: '+error.message);setSlots([]);return;}
+    setSlots(data||[]);
+  }
+  async function save(){
+    setBusy(true);setErr('');
+    const {error}=await supabase.rpc('admin_update_booking',{p_booking:b.id,p_service:svc,p_slot:slot});
+    setBusy(false);
+    if(error){setErr(error.message);return;}
+    setMode(null);onChanged&&onChanged();
+  }
+  async function checkout(){
+    setBusy(true);setErr('');
+    const {error}=await supabase.rpc('admin_checkout_booking',{p_booking:b.id,p_note:note});
+    setBusy(false);
+    if(error){setErr(error.message);return;}
+    setMode(null);onChanged&&onChanged();
+  }
+  async function undo(){
+    setBusy(true);const {error}=await supabase.rpc('admin_undo_checkout',{p_booking:b.id});setBusy(false);
+    if(error){setErr(error.message);return;}onChanged&&onChanged();
+  }
+  const btn=(primary)=>({background:primary?"linear-gradient(135deg,"+G.goldLt+","+G.gold+")":"#fff",border:primary?"none":"1px solid "+G.gold,borderRadius:6,padding:"9px 14px",cursor:"pointer",fontSize:12,fontWeight:700,color:primary?"#1A1A1A":G.goldDk});
+  if(b.status==="completed")return(
+    <div style={{marginTop:10,display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+      <span style={{color:"#1565C0",fontSize:12,fontWeight:700}}>✓ Checked out{b.completedAt?" "+new Date(b.completedAt).toLocaleDateString("en-GB",{day:"numeric",month:"short"}):""}{b.checkoutNote?" · "+b.checkoutNote:""}</span>
+      <button disabled={busy} onClick={undo} style={{background:"none",border:"none",color:"#AAA",fontSize:11,textDecoration:"underline",cursor:"pointer"}}>Undo check-out</button>
+      {err&&<div style={{width:"100%",color:G.err,fontSize:12}}>{err}</div>}
+    </div>
+  );
+  if(b.status!=="confirmed")return null;
+  const days=[...new Set((slots||[]).map(x=>x.slot_date))];
+  const daySlots=(slots||[]).filter(x=>x.slot_date===day);
+  return(
+    <div style={{marginTop:12,borderTop:"1px solid "+G.creamDk,paddingTop:12}}>
+      {!mode&&<div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+        <button onClick={openEdit} style={btn(false)}>Change service / time</button>
+        {(!b.rawDate||b.rawDate<=today)&&<button onClick={()=>{setMode('checkout');setErr('');}} style={btn(true)}>Check out</button>}
+      </div>}
+      {mode==='edit'&&(
+        <div>
+          <label style={{display:"block",fontSize:11,fontWeight:700,color:"#888",textTransform:"uppercase",letterSpacing:1,marginBottom:6}}>Service</label>
+          <select value={svc} onChange={e=>setSvc(e.target.value)} style={{width:"100%",padding:"10px 12px",border:"1px solid "+G.creamDk,borderRadius:6,fontSize:13,marginBottom:12,background:"#fff"}}>
+            {services.map(x=><option key={x} value={x}>{x}</option>)}
+          </select>
+          <label style={{display:"block",fontSize:11,fontWeight:700,color:"#888",textTransform:"uppercase",letterSpacing:1,marginBottom:6}}>Time (now {b.date} · {b.time})</label>
+          {slots===null?<div style={{color:"#999",fontSize:12,marginBottom:12}}>Loading times...</div>:(
+            <div>
+              <select value={day} onChange={e=>{setDay(e.target.value);setSlot(null);}} style={{width:"100%",padding:"10px 12px",border:"1px solid "+G.creamDk,borderRadius:6,fontSize:13,marginBottom:8,background:"#fff"}}>
+                {!days.includes(day)&&<option value={day}>{day?fmtSlotDate(day):"Choose a day"}</option>}
+                {days.map(d=><option key={d} value={d}>{fmtSlotDate(d)}</option>)}
+              </select>
+              <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:12}}>
+                {daySlots.length===0&&<span style={{color:"#999",fontSize:12}}>No times set up on this day.</span>}
+                {daySlots.map(x=>{const mine=x.id===b.slotId;const off=(x.booked||x.is_blocked)&&!mine;const on=slot?slot===x.id:mine;
+                  return <button key={x.id} disabled={off} onClick={()=>setSlot(mine?null:x.id)} style={{padding:"8px 12px",borderRadius:6,fontSize:12,fontWeight:700,cursor:off?"default":"pointer",border:"1px solid "+(on?G.gold:G.creamDk),background:on?G.goldPale:off?"#F5F5F5":"#fff",color:off?"#CCC":on?G.goldDk:"#555",textDecoration:off?"line-through":"none"}}>{String(x.slot_time).slice(0,5)}</button>;})}
+              </div>
+            </div>
+          )}
+          {err&&<div style={{background:G.errBg,color:G.err,borderRadius:6,padding:"8px 10px",fontSize:12,marginBottom:10}}>{err}</div>}
+          <div style={{display:"flex",gap:8}}>
+            <button disabled={busy} onClick={save} style={{...btn(true),flex:1}}>{busy?"Saving...":"Save changes"}</button>
+            <button onClick={()=>setMode(null)} style={btn(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
+      {mode==='checkout'&&(
+        <div>
+          <div style={{fontSize:13,color:"#555",marginBottom:8}}>Check out <strong>{b.client}</strong> for <strong>{b.service}</strong>{b.addons.length?" + "+b.addons.join(", "):""}?</div>
+          <textarea value={note} onChange={e=>setNote(e.target.value)} placeholder="Optional note (e.g. paid £45 for add-ons, hair looking healthier)" rows={2} style={{width:"100%",boxSizing:"border-box",border:"1px solid "+G.creamDk,borderRadius:6,padding:"8px 10px",fontSize:13,marginBottom:10,fontFamily:BD}}/>
+          {err&&<div style={{background:G.errBg,color:G.err,borderRadius:6,padding:"8px 10px",fontSize:12,marginBottom:10}}>{err}</div>}
+          <div style={{display:"flex",gap:8}}>
+            <button disabled={busy} onClick={checkout} style={{...btn(true),flex:1}}>{busy?"Saving...":"Confirm check out"}</button>
+            <button onClick={()=>setMode(null)} style={btn(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ---- Elite credit gifts ----
 function giftStatus(g){
   if(g.status==='cancelled')return {t:"Cancelled",c:"#999"};
@@ -349,9 +445,9 @@ const PKGS=[
 ];
 
 const SVCMAP={
-  essential:["Maintenance: Treatment","Maintenance: Wash and Style","Maintenance: Weave Wash and Refresh","Maintenance: Braids Wash and Refresh","Priority Appointment","Consultation","Basic Styling","Sustenance Treatment","Olaplex Treatment","K18 Treatment"],
-  signature:["Maintenance: Treatment","Maintenance: Wash and Style","Maintenance: Weave Wash and Refresh","Maintenance: Braids Wash and Refresh","Wash and Treatment","Sustenance Treatment","Olaplex Treatment","K18 Treatment","Scalp Care","Basic Styling","Braids","Wig Install","Priority Appointment"],
-  elite:["Maintenance: Treatment","Maintenance: Wash and Style","Maintenance: Weave Wash and Refresh","Maintenance: Braids Wash and Refresh","Wash and Treatment","Sustenance Treatment","Olaplex Treatment","K18 Treatment","Scalp Care","Basic Styling","Braids","Wig Install","Premium Styling","Priority Appointment","Consultation","Birthday Glam"],
+  essential:["Maintenance: Treatment","Maintenance: Wash and Style","Maintenance: Weave Wash and Refresh","Maintenance: Braids Wash and Refresh","Maintenance: Semi Permanent Touch-Up and Treatment","Priority Appointment","Consultation","Basic Styling","Sustenance Treatment","Olaplex Treatment","K18 Treatment"],
+  signature:["Maintenance: Treatment","Maintenance: Wash and Style","Maintenance: Weave Wash and Refresh","Maintenance: Braids Wash and Refresh","Maintenance: Semi Permanent Touch-Up and Treatment","Wash and Treatment","Sustenance Treatment","Olaplex Treatment","K18 Treatment","Scalp Care","Basic Styling","Braids","Wig Install","Priority Appointment"],
+  elite:["Maintenance: Treatment","Maintenance: Wash and Style","Maintenance: Weave Wash and Refresh","Maintenance: Braids Wash and Refresh","Maintenance: Semi Permanent Touch-Up and Treatment","Wash and Treatment","Sustenance Treatment","Olaplex Treatment","K18 Treatment","Scalp Care","Basic Styling","Braids","Wig Install","Premium Styling","Priority Appointment","Consultation","Birthday Glam"],
 };
 
 const ADDONS=[
@@ -502,7 +598,7 @@ const TCSUMMARY=[
 const TCSECTIONS=[
   {t:"1. Membership Overview",b:"The Healthy Hair Club is a monthly membership offered by Chris 2 Styles Salon. There are three packages: Essential (\u00A339 per month), Signature (\u00A399 per month) and Elite (\u00A3149 per month). By joining you enter a monthly rolling agreement. Your membership year starts on the date you join."},
   {t:"2. What Each Package Includes",b:"Essential: one full maintenance service every three months, available from the third month of membership; one complimentary add-on per membership year; priority booking, members-only appointment slots and 10% off styling and premium services. Complimentary aftercare products are not included. Signature: one maintenance service per membership month; two complimentary add-ons per membership year; Complimentary Aftercare Products Provided; priority booking and 15% off selected premium services. Elite: one maintenance service per membership month; two complimentary add-ons per membership year; Complimentary Aftercare Products Provided; a \u00A330 premium styling credit each month; priority appointments, consultations, a Birthday Glam bonus and other member benefits."},
-  {t:"3. Maintenance Services",b:"A maintenance service is care in between your main appointments. You may choose a professional treatment, a wash and style, a weave wash and refresh (washed, retied and maintained) or a braids wash and refresh. Where you choose a treatment, your stylist selects the most suitable one. Maintenance services must be used within the period they belong to (each membership month for Signature and Elite; each three-month period for Essential). Unused maintenance services do not roll over into the next period."},
+  {t:"3. Maintenance Services",b:"A maintenance service is care in between your main appointments. You may choose a professional treatment, a wash and style, a weave wash and refresh (washed, retied and maintained), a braids wash and refresh, or a semi-permanent colour touch-up with treatment. Where you choose a treatment, your stylist selects the most suitable one. Maintenance services must be used within the period they belong to (each membership month for Signature and Elite; each three-month period for Essential). Unused maintenance services do not roll over into the next period."},
   {t:"4. Complimentary Add-ons",b:"A complimentary add-on lets you have one add-on service of your choice free on a visit, for example colour, a weave or plaits. Each complimentary add-on covers one add-on only; any other add-ons on the same visit are charged at your member price. Complimentary add-ons reset at the start of each membership year and unused ones expire at the end of the membership year. Your request is confirmed by the salon when your booking is approved."},
   {t:"5. Aftercare Products (Signature and Elite)",b:"Complimentary aftercare products are provided to Signature and Elite members. How often products are topped up is decided by your stylist, based on how long each product lasts with normal use. Your stylist will tell you when your next top-up is due, and the date is shown on your dashboard. Products and brands may vary."},
   {t:"6. Elite Styling Credit",b:"Elite members receive \u00A330 of styling credit after each successful monthly payment, which can be put toward premium services and paid add-ons. Credit is applied by the salon when your booking is approved. Unused credit expires at the end of each membership month, when the next month's credit is added, and has no cash value."},
@@ -528,6 +624,7 @@ const SMAP={
   confirmed:{label:"Confirmed",bg:"#E8F5E9",color:"#2E7D32"},
   pending:{label:"Pending",bg:"#FFF3E0",color:"#E65100"},
   cancelled:{label:"Cancelled",bg:"#eee",color:"#666"},
+  completed:{label:"Checked Out",bg:"#E3F2FD",color:"#1565C0"},
 };
 
 function Pill({s}) {
@@ -1135,7 +1232,7 @@ function ClientDashboard({onBook,onLogout}) {
               </div>
               <div style={{background:G.creamLt,borderRadius:10,padding:16,marginBottom:14,border:"1px solid "+G.creamDk}}>
                 <div style={{fontWeight:700,color:"#1A1A1A",fontSize:13,marginBottom:4}}>{mem.pkg==="essential"?"Quarterly Maintenance Service":"Monthly Maintenance Service"}</div>
-                <p style={{color:"#666",fontSize:12,lineHeight:1.7,margin:"0 0 12px"}}>Your maintenance service keeps your hair cared for in between your main appointments. Choose what suits your hair right now: a treatment, a wash and style, or a wash and refresh of your weave or braids (washed, retied and maintained). If you choose a treatment, your stylist selects the most suitable one from the options below.</p>
+                <p style={{color:"#666",fontSize:12,lineHeight:1.7,margin:"0 0 12px"}}>Your maintenance service keeps your hair cared for in between your main appointments. Choose what suits your hair right now: a treatment, a wash and style, a wash and refresh of your weave or braids (washed, retied and maintained), or a semi-permanent colour touch-up with treatment. If you choose a treatment, your stylist selects the most suitable one from the options below.</p>
                 <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
                   {TREATS.map((t,i)=>(
                     <div key={i} style={{background:"#fff",borderRadius:8,padding:"10px 12px",border:"1px solid "+G.creamDk}}>
@@ -2120,7 +2217,8 @@ function AdminDashboard({onLogout}) {
         const {data:memberships}=await supabase.from('memberships').select('*');
         const today=new Date().toISOString().slice(0,10);
         const {data:pauses}=await supabase.from('membership_pauses').select('*').neq('status','cancelled').gt('ends_on',today);
-        setRealBookings(await adminLoadBookings());
+        const allBk=await adminLoadBookings();
+        setRealBookings(allBk);
         const {data:slotRows}=await supabase.from('slots').select('*').eq('is_blocked',false).gte('slot_date',new Date().toISOString().slice(0,10)).order('slot_date').order('slot_time');
         if(slotRows)setSlots(slotRows.map(r=>({id:r.id,sId:r.stylist_id||"s1",date:r.slot_date,time:String(r.slot_time).slice(0,5),dur:r.duration_mins,vip:r.members_only!==false,booked:!!r.booked})));
         if(clients&&memberships){
@@ -2144,7 +2242,10 @@ function AdminDashboard({onLogout}) {
               pendingFrom:mem.pending_package_from||null,
               credit:Number(mem.style_credit||0),
               notes:'',
-              visits:[],
+              // Visits = checked-out bookings, newest first.
+              visits:allBk.filter(x=>x.client_id===cl.id&&x.status==='completed')
+                .sort((x,y)=>String(y.rawDate).localeCompare(String(x.rawDate)))
+                .map(x=>({date:x.date,service:x.service,treatments:x.addons||[],note:x.checkoutNote||''})),
             };
           });
           setRealMembers(merged);
@@ -2299,6 +2400,7 @@ function AdminDashboard({onLogout}) {
                   <div style={{flex:1}}>
                     <div style={{fontWeight:700,color:"#1A1A1A",fontSize:15,marginBottom:2}}>{m.name}</div>
                     <div style={{color:"#AAA",fontSize:12}}>{m.email} · Joined {m.joined}</div>
+                    <div style={{color:G.goldDk,fontSize:11,marginTop:2}}>{(m.visits||[]).length?"Last visit: "+m.visits[0].date+" · "+m.visits[0].service:"No visits checked out yet"}</div>
                   </div>
                   <div style={{display:"flex",gap:8,alignItems:"center"}}>
                     <PkgTag p={m.pkg}/><Pill s={m.status}/>
@@ -2340,6 +2442,7 @@ function AdminDashboard({onLogout}) {
                       )}
                     </div>
                   </div>
+                  <BookingManage b={b} onChanged={async()=>setRealBookings(await adminLoadBookings())}/>
                 </div>
               ))}
             </div>
