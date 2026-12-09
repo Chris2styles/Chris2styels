@@ -800,17 +800,29 @@ function ClientLogin({onLogin,onBack}) {
   const [password,setPassword]=useState("");
   const [name,setName]=useState("");
   const [error,setError]=useState("");
+  const [notice,setNotice]=useState("");
   const [loading,setLoading]=useState(false);
+
+  async function forgot() {
+    setError("");setNotice("");
+    const em=email.trim();
+    if(!em){setError('Type your email address first, then tap "Forgot password?" again.');return;}
+    setLoading(true);
+    const {error:e}=await supabase.auth.resetPasswordForEmail(em,{redirectTo:window.location.origin+"/"});
+    setLoading(false);
+    if(e){setError(e.message);return;}
+    setNotice("If you have an account with that email, a link to choose a new password is on its way. Check your inbox (and junk/spam), then tap the link on this phone.");
+  }
 
   async function handleAuth() {
     setLoading(true);setError("");
     try {
       if(tab==="login"){
-        const {error:e,data}=await supabase.auth.signInWithPassword({email,password});
+        const {error:e,data}=await supabase.auth.signInWithPassword({email:email.trim(),password});
         if(e){setError(e.message);}
         else{onLogin({hasMembership:true});}
       } else {
-        const {error:e}=await supabase.auth.signUp({email,password,options:{data:{full_name:name}}});
+        const {error:e}=await supabase.auth.signUp({email:email.trim(),password,options:{data:{full_name:name}}});
         if(e)setError(e.message);else onLogin();
       }
     } catch(e){setError("Something went wrong.");}
@@ -849,19 +861,59 @@ function ClientLogin({onLogin,onBack}) {
           )}
           <div style={{marginBottom:16}}>
             <div style={{fontSize:10,color:G.silver,fontWeight:700,letterSpacing:2,textTransform:"uppercase",marginBottom:6}}>Email Address</div>
-            <input type="email" placeholder="you@email.com" value={email} onChange={e=>setLoginEmail(e.target.value)} style={{width:"100%",padding:"13px 16px",background:G.graphite,border:"1px solid "+G.muted,borderRadius:3,boxSizing:"border-box",color:G.white,fontSize:14,fontFamily:BD,outline:"none"}}/>
+            <input type="email" autoCapitalize="none" autoCorrect="off" autoComplete="email" placeholder="you@email.com" value={email} onChange={e=>setLoginEmail(e.target.value)} style={{width:"100%",padding:"13px 16px",background:G.graphite,border:"1px solid "+G.muted,borderRadius:3,boxSizing:"border-box",color:G.white,fontSize:14,fontFamily:BD,outline:"none"}}/>
           </div>
           <div style={{marginBottom:24}}>
             <div style={{fontSize:10,color:G.silver,fontWeight:700,letterSpacing:2,textTransform:"uppercase",marginBottom:6}}>Password</div>
             <input type="password" placeholder="Enter password" value={password} onChange={e=>setPassword(e.target.value)} style={{width:"100%",padding:"13px 16px",background:G.graphite,border:"1px solid "+G.muted,borderRadius:3,boxSizing:"border-box",color:G.white,fontSize:14,fontFamily:BD,outline:"none"}}/>
           </div>
+          {tab==="login"&&<div style={{textAlign:"right",marginTop:-14,marginBottom:18}}>
+            <button type="button" onClick={forgot} disabled={loading} style={{background:"none",border:"none",color:G.gold,cursor:"pointer",fontSize:12,textDecoration:"underline",padding:"6px 0"}}>Forgot password?</button>
+          </div>}
           {error&&<div style={{color:"#B71C1C",fontSize:13,marginBottom:12,padding:"10px 14px",background:"#FFEBEE",borderRadius:4}}>{error}</div>}
+          {notice&&<div style={{color:"#1B5E20",fontSize:13,marginBottom:12,padding:"10px 14px",background:"#E8F5E9",borderRadius:4,lineHeight:1.6}}>{notice}</div>}
           <Btn full onClick={handleAuth} disabled={loading}>{loading?"Please wait...":tab==="login"?"Sign In to My Account":"Create My Account"}</Btn>
           <p style={{textAlign:"center",fontSize:11,color:G.dim,marginTop:16,lineHeight:1.7}}>
             By joining you agree to our{" "}
             <span onClick={()=>setShowT(true)} style={{color:G.gold,cursor:"pointer",textDecoration:"underline"}}>Terms and Conditions</span>
           </p>
         </div>
+      </div>
+    </div>
+  );
+}
+
+function ClientNewPassword({onDone}) {
+  const [pw,setPw]=useState("");
+  const [pw2,setPw2]=useState("");
+  const [show,setShow]=useState(false);
+  const [error,setError]=useState("");
+  const [loading,setLoading]=useState(false);
+  async function save(){
+    setError("");
+    if(pw.length<8){setError("Please use at least 8 characters.");return;}
+    if(pw!==pw2){setError("The two passwords don't match.");return;}
+    setLoading(true);
+    const {error:e}=await supabase.auth.updateUser({password:pw});
+    setLoading(false);
+    if(e){setError(/session/i.test(e.message)?'This reset link has expired or was already used. Go back to Sign In and tap "Forgot password?" again.':e.message);return;}
+    try{window.history.replaceState(null,"",window.location.pathname);}catch(err){}
+    onDone();
+  }
+  const inp={width:"100%",padding:"13px 16px",background:G.graphite,border:"1px solid "+G.muted,borderRadius:3,boxSizing:"border-box",color:G.white,fontSize:14,fontFamily:BD,outline:"none"};
+  return (
+    <div style={{minHeight:"100vh",background:G.black,fontFamily:BD,display:"flex",alignItems:"center",justifyContent:"center",padding:24}}>
+      <div style={{background:G.charcoal,borderRadius:4,padding:36,width:"100%",maxWidth:380,border:"1px solid "+G.muted}}>
+        <div style={{textAlign:"center",marginBottom:24}}><Logo light sz={24}/></div>
+        <h2 style={{fontFamily:SR,color:G.white,fontSize:24,fontWeight:400,fontStyle:"italic",margin:"0 0 8px",textAlign:"center"}}>Choose a new password</h2>
+        <p style={{color:G.silver,fontSize:13,textAlign:"center",margin:"0 0 24px",lineHeight:1.6}}>Type your new password twice, then save. You'll go straight into your account.</p>
+        <div style={{fontSize:10,color:G.silver,fontWeight:700,letterSpacing:2,textTransform:"uppercase",marginBottom:6}}>New password</div>
+        <input type={show?"text":"password"} value={pw} onChange={e=>setPw(e.target.value)} autoComplete="new-password" style={{...inp,marginBottom:14}}/>
+        <div style={{fontSize:10,color:G.silver,fontWeight:700,letterSpacing:2,textTransform:"uppercase",marginBottom:6}}>Type it again</div>
+        <input type={show?"text":"password"} value={pw2} onChange={e=>setPw2(e.target.value)} autoComplete="new-password" style={{...inp,marginBottom:10}}/>
+        <label style={{display:"flex",alignItems:"center",gap:8,color:G.silver,fontSize:12,marginBottom:18,cursor:"pointer"}}><input type="checkbox" checked={show} onChange={e=>setShow(e.target.checked)}/> Show password</label>
+        {error&&<div style={{color:"#B71C1C",fontSize:13,marginBottom:12,padding:"10px 14px",background:"#FFEBEE",borderRadius:4}}>{error}</div>}
+        <Btn full onClick={save} disabled={loading}>{loading?"Saving...":"Save New Password"}</Btn>
       </div>
     </div>
   );
@@ -2657,8 +2709,16 @@ export default function App({startAdmin=false}) {
       window.history.pushState(s,"",window.location.pathname+window.location.search+h);}catch(e){}
     try{window.scrollTo(0,0);}catch(e){}
   }
+  // Arrived from a "reset your password" email: show the choose-a-new-password screen.
+  const [recovering,setRecovering]=useState(()=>{try{return !startAdmin&&window.location.hash.includes("type=recovery");}catch(e){return false;}});
   React.useEffect(()=>{
-    try{window.history.replaceState(nav.current,"",window.location.pathname+window.location.search);}catch(e){}
+    if(startAdmin)return;
+    const {data:sub}=supabase.auth.onAuthStateChange(ev=>{if(ev==="PASSWORD_RECOVERY")setRecovering(true);});
+    return ()=>sub.subscription.unsubscribe();
+  },[]);
+  React.useEffect(()=>{
+    // Leave the address alone while it still holds a sign-in link, so the link can be read first.
+    try{if(!window.location.hash.includes("access_token"))window.history.replaceState(nav.current,"",window.location.pathname+window.location.search);}catch(e){}
     function onPop(e){const s=e.state; if(!s||!s.view)return; nav.current=s; setViewRaw(s.view);setCSRaw(s.cScr);setASRaw(s.aScr); try{window.scrollTo(0,0);}catch(err){}}
     window.addEventListener('popstate',onPop);
     return ()=>window.removeEventListener('popstate',onPop);
@@ -2666,6 +2726,8 @@ export default function App({startAdmin=false}) {
   const setView=v=>go({view:v}), setCS=c=>go({cScr:c}), setAS=a=>go({aScr:a});
   async function signOut(){try{await supabase.auth.signOut();}catch(e){} if(startAdmin){window.location.href='/admin';return;} go({view:"landing",cScr:"login",aScr:"login"});}
   const goBack=()=>{ if(window.history.length>1) window.history.back(); else go({view:"landing"}); };
+
+  if(recovering) return <ClientNewPassword onDone={()=>{setRecovering(false);go({view:"client",cScr:"dashboard"});}}/>;
 
   if(view==="landing"){
     return <LandingPageComp 
