@@ -36,7 +36,7 @@ function esc(v) {
 // Emails anyone signed in may trigger (they only ever go to the salon).
 const MEMBER_TYPES = ['message_received', 'credit_gifted']
 // Emails that go to clients: only the server itself or a signed-in admin may trigger them.
-const PROTECTED_TYPES = ['membership_paused', 'membership_resumed', 'membership_cancelled', 'package_change_requested', 'booking_submitted', 'booking_confirmed', 'booking_declined', 'message_replied', 'payment_failed', 'payment_restored']
+const PROTECTED_TYPES = ['membership_paused', 'membership_resumed', 'membership_cancelled', 'package_change_requested', 'booking_submitted', 'booking_confirmed', 'booking_declined', 'booking_cancelled', 'message_replied', 'payment_failed', 'payment_restored']
 
 export async function POST(req) {
   try {
@@ -76,6 +76,12 @@ export async function POST(req) {
     if (type === 'booking_declined') {
       await send(data.clientEmail, 'Appointment Update — Healthy Hair Club',
         emailWrap(`<h2>Appointment Update</h2><p>Hi ${data.clientName}, unfortunately we were unable to confirm your requested appointment at this time.</p><p>Please log in to choose another available appointment.</p>${btn('Choose Another Appointment', URL)}`)
+      )
+    }
+
+    if (type === 'booking_cancelled') {
+      await send(data.clientEmail, 'Appointment Cancelled — Healthy Hair Club',
+        emailWrap(`<h2>Appointment Cancelled</h2><p>Hi ${data.clientName}, your appointment for <strong>${data.service}</strong> on <strong>${data.date}</strong> at <strong>${data.time}</strong> has been cancelled by the salon.</p><p>If you have any questions, or would like to book another time, please call us on 020 3754 7889 or log in to choose a new appointment.</p>${btn('Book Another Appointment', URL)}`)
       )
     }
 

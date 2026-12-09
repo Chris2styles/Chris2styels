@@ -57,6 +57,7 @@ function BookingManage({b,onChanged}){
   const [note,setNote]=React.useState('');
   const [busy,setBusy]=React.useState(false);
   const [err,setErr]=React.useState('');
+  const [tellClient,setTellClient]=React.useState(true);
   const today=new Date().toISOString().slice(0,10);
   const services=[...new Set([b.service,...(SVCMAP[b.pkg]||SVCMAP.essential||[])])];
   async function openEdit(){
@@ -80,6 +81,13 @@ function BookingManage({b,onChanged}){
     if(error){setErr(error.message);return;}
     setMode(null);onChanged&&onChanged();
   }
+  async function cancelBooking(){
+    setBusy(true);setErr('');
+    const {data,error}=await supabase.rpc('admin_cancel_booking',{p_booking:b.id,p_reason:note.trim()||null});
+    if(error){setBusy(false);setErr(error.message);return;}
+    if(tellClient&&b.clientEmail){try{await authFetch('/api/notify',{method:'POST',body:JSON.stringify({type:'booking_cancelled',data:{clientEmail:b.clientEmail,clientName:b.client,service:b.service,date:b.date,time:b.time}})});}catch(e){console.log('Notify error:',e);}}
+    setBusy(false);setMode(null);setNote('');onChanged&&onChanged();
+  }
   async function undo(){
     setBusy(true);const {error}=await supabase.rpc('admin_undo_checkout',{p_booking:b.id});setBusy(false);
     if(error){setErr(error.message);return;}onChanged&&onChanged();
@@ -100,7 +108,21 @@ function BookingManage({b,onChanged}){
       {!mode&&<div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
         <button onClick={openEdit} style={btn(false)}>Change service / time</button>
         {(!b.rawDate||b.rawDate<=today)&&<button onClick={()=>{setMode('checkout');setErr('');}} style={btn(true)}>Check out</button>}
+        <button onClick={()=>{setMode('cancel');setErr('');setNote('');setTellClient(true);}} style={{...btn(false),color:G.err,borderColor:"#FFCDD2"}}>Cancel booking</button>
       </div>}
+      {mode==='cancel'&&(
+        <div style={{background:G.errBg,borderRadius:8,padding:12}}>
+          <div style={{fontSize:13,color:"#555",marginBottom:8,lineHeight:1.6}}>Cancel <strong>{b.client}</strong>'s <strong>{b.service}</strong> on <strong>{b.date} {b.time}</strong>? The time slot will be freed, and any maintenance service, complimentary add-on or Elite credit this booking used will be given back to the member.</div>
+          <input value={note} onChange={e=>setNote(e.target.value)} placeholder="Reason (optional, only you see this)" style={{width:"100%",boxSizing:"border-box",border:"1px solid "+G.creamDk,borderRadius:6,padding:"8px 10px",fontSize:13,marginBottom:8,fontFamily:BD}}/>
+          <label style={{display:"flex",alignItems:"center",gap:6,fontSize:12,color:"#555",marginBottom:10}}>
+            <input type="checkbox" checked={tellClient} onChange={e=>setTellClient(e.target.checked)}/>Email {b.client} to say this appointment is cancelled</label>
+          {err&&<div style={{background:"#fff",color:G.err,borderRadius:6,padding:"8px 10px",fontSize:12,marginBottom:10}}>{err}</div>}
+          <div style={{display:"flex",gap:8}}>
+            <button disabled={busy} onClick={cancelBooking} style={{...btn(false),flex:1,background:G.err,color:"#fff",border:"none"}}>{busy?"Cancelling...":"Yes, cancel this booking"}</button>
+            <button onClick={()=>setMode(null)} style={btn(false)}>Keep it</button>
+          </div>
+        </div>
+      )}
       {mode==='edit'&&(
         <div>
           <label style={{display:"block",fontSize:11,fontWeight:700,color:"#888",textTransform:"uppercase",letterSpacing:1,marginBottom:6}}>Service</label>
